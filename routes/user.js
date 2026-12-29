@@ -2,8 +2,7 @@ const express = require('express');
 const bcrypt = require("bcrypt");
 const router = express.Router();
 const jwt = require('jsonwebtoken');
-const jwtAuthenticationFilter = require('../middleware/jwtAuthenticationFIlter');
-const { autoCommit } = require('oracledb');
+//const jwtAuthenticationFiilter = require('../middleware/jwtAuthenticationFIlter');
 require('dotenv').config();
 
 let connection;
@@ -12,6 +11,7 @@ router.setConnection = (conn) => {
 }
 
 const saltRounds = Number(process.env.SALT_ROUNDS);
+
 
 router.post('/join', async (req, res) => {
 
@@ -103,16 +103,31 @@ router.get("/:userId", async (req, res) => {
                 u.userid = :userId
     `;
 
-    const result = connection.execute(query, [userId], { autoCommit: true });
+    try {
+        const result = await connection.execute(query, [userId]);
+        const columnNames = result.metaData.map(column => column.name);
+        console.log(result);
 
-    const rows = result.rows.map(row => {
-        // 각 행의 데이터를 컬럼명에 맞게 매핑하여 JSON 객체로 변환
-        const obj = {};
-        columnNames.forEach((columnName, index) => {
-            obj[columnName] = row[index];
+        const rows = result.rows.map(row => {
+            // 각 행의 데이터를 컬럼명에 맞게 매핑하여 JSON 객체로 변환
+            const obj = {};
+            columnNames.forEach((columnName, index) => {
+                obj[columnName] = row[index];
+            });
+            return obj;
         });
-        return obj;
-    });
+
+        res.json({
+            info: rows[0],
+            success: true
+        });
+
+    } catch (error) {
+        console.error('Error executing query', error);
+        res.status(500).send('Error executing query');
+    }
+
+
 
 });
 

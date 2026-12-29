@@ -4,11 +4,12 @@ const path = require('path');
 const db = require("./db");
 // const empRouter = require("./routes/emp");
 const userRouter = require("./routes/user");
-// const stuRouter = require("./routes/stu");
+const feedRouter = require("./routes/feed");
 
 const app = express();
 app.use(cors());
 app.use(express.json())
+app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 // ejs 설정
 app.set('view engine', 'ejs');
@@ -24,12 +25,12 @@ async function startServer(){
     let connection = await db.getConnection();
     // empRouter.setConnection(connection);
     userRouter.setConnection(connection);
-    // stuRouter.setConnection(connection);
+    feedRouter.setConnection(connection);
     
     // 라우팅
     // app.use("/emp", empRouter);
     app.use("/user", userRouter);
-    // app.use("/stu", stuRouter);
+    app.use("/feed", feedRouter);
 
     app.listen(3000, () => {
         console.log('Server is running on port 3000');

@@ -4,6 +4,8 @@ const fs = require("fs");
 const fsPromise = require("fs/promises");
 const { randomUUID } = require("crypto");
 const oracledb = require("oracledb");
+const jwtAuthenticationFilter = require("../middleware/jwtAuthenticationFilter");
+const path = require("path");
 
 const router = express.Router();
 require('dotenv').config();
@@ -106,6 +108,243 @@ router.post("/", upload.array("file"), async (req, res) => {
 });
 
 
+router.delete("/:feedId", jwtAuthenticationFilter, async (req, res) => {
+
+    const feedId = Number(req.params.feedId);
+
+    // 1. 미들웨어에서 검증한 사용자 아이디 가져오기
+    const userId = req.user.userId;
+
+    if (!userId) {
+        return res.status(401).json({
+            success: false,
+            message: "사용자 정보가 없습니다."
+        });
+    }
+
+    // 2. 게시글 번호 유효성 검사
+    if (!Number.isInteger(feedId) || feedId <= 0) {
+        return res.status(400).json({
+            success: false,
+            message: "잘못된 게시글 번호입니다."
+        });
+    }
+
+    try {
+
+        // 3. 게시글 작성자 조회
+        const feedResult = await connection.execute(
+            `SELECT USERID
+             FROM TBL_FEED
+             WHERE ID = :feedId
+             FOR UPDATE`,
+            { feedId },
+            { outFormat: oracledb.OUT_FORMAT_OBJECT }
+        );
+
+        // 게시글이 존재하지 않는 경우
+        if (feedResult.rows.length === 0) {
+
+            await connection.rollback();
+
+            return res.status(404).json({
+                success: false,
+                message: "게시글이 존재하지 않습니다."
+            });
+        }
+
+        // 4. 본인이 작성한 게시글인지 확인
+        if (feedResult.rows[0].USERID !== userId) {
+
+            await connection.rollback();
+
+            return res.status(403).json({
+                success: false,
+                message: "삭제 권한이 없습니다."
+            });
+        }
+
+        // 5. 삭제할 이미지 경로 조회
+        const imgResult = await connection.execute(
+            `SELECT IMGPATH
+             FROM TBL_FEED_IMG
+             WHERE FEEDID = :feedId`,
+            { feedId },
+            { outFormat: oracledb.OUT_FORMAT_OBJECT }
+        );
+
+        // 6. 댓글 좋아요 삭제
+        await connection.execute(
+            `DELETE FROM TBL_COMMENT_LIKE
+             WHERE COMMENTID IN (
+                 SELECT COMMENTID
+                 FROM TBL_FEED_COMMENT
+                 WHERE FEEDID = :feedId
+             )`,
+            { feedId },
+            { autoCommit: false }
+        );
+
+        // 7. 댓글 삭제
+        await connection.execute(
+            `DELETE FROM TBL_FEED_COMMENT
+             WHERE FEEDID = :feedId`,
+            { feedId },
+            { autoCommit: false }
+        );
+
+        // 8. 게시글 좋아요 삭제
+        await connection.execute(
+            `DELETE FROM TBL_FEED_LIKE
+             WHERE FEEDID = :feedId`,
+            { feedId },
+            { autoCommit: false }
+        );
+
+        // 9. 게시글 이미지 정보 삭제
+        await connection.execute(
+            `DELETE FROM TBL_FEED_IMG
+             WHERE FEEDID = :feedId`,
+            { feedId },
+            { autoCommit: false }
+        );
+
+        // 10. 게시글 삭제
+        await connection.execute(
+            `DELETE FROM TBL_FEED
+             WHERE ID = :feedId
+             AND USERID = :userId`,
+            { feedId, userId },
+            { autoCommit: false }
+        );
+
+        // 11. DB 작업 확정
+        await connection.commit();
+
+        // 12. 실제 이미지 파일 삭제
+        for (let img of imgResult.rows) {
+
+            if (!img.IMGPATH) {
+                continue;
+            }
+
+            const filePath = path.join(
+                "uploads",
+                path.basename(img.IMGPATH)
+            );
+
+            await fsPromise.unlink(filePath).catch(error => {
+                console.error("이미지 삭제 실패:", error);
+            });
+        }
+
+        res.json({
+            success: true,
+            message: "게시글이 삭제되었습니다."
+        });
+
+    } catch (error) {
+
+        console.error("게시글 삭제 오류:", error);
+
+        await connection.rollback().catch(console.error);
+
+        res.status(500).json({
+            success: false,
+            message: "게시글 삭제 중 오류가 발생했습니다."
+        });
+    }
+});
+
+
+router.post("/bookmark", jwtAuthenticationFilter, async (req, res) => {
+
+    const userId = req.user.userId;
+    const feedId = Number(req.body.feedId);
+
+    if (!Number.isInteger(feedId) || feedId <= 0) {
+        return res.status(400).json({
+            success: false,
+            message: "잘못된 게시글 번호입니다."
+        });
+    }
+
+    try {
+
+        await connection.execute(
+            `INSERT INTO TBL_FEED_BOOKMARK
+                (BOOKMARK_ID, FEEDID, USERID)
+             VALUES
+                (FEED_BOOKMARK_SEQ.NEXTVAL, :feedId, :userId)`,
+            { feedId, userId },
+            { autoCommit: true }
+        );
+
+        res.json({
+            success: true,
+            bookmarked: true,
+            message: "북마크에 저장되었습니다."
+        });
+
+    } catch (error) {
+
+        // 이미 저장한 게시글인 경우
+        if (error.errorNum === 1) {
+            return res.json({
+                success: true,
+                bookmarked: true,
+                message: "이미 저장된 게시글입니다."
+            });
+        }
+
+        console.error("북마크 등록 오류:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "북마크 등록에 실패했습니다."
+        });
+    }
+});
+
+
+router.delete("/bookmark/:feedId", jwtAuthenticationFilter, async (req, res) => {
+
+    const userId = req.user.userId;
+    const feedId = Number(req.params.feedId);
+
+    if (!Number.isInteger(feedId) || feedId <= 0) {
+        return res.status(400).json({
+            success: false,
+            message: "잘못된 게시글 번호입니다."
+        });
+    }
+
+    try {
+
+        await connection.execute(
+            `DELETE FROM TBL_FEED_BOOKMARK
+             WHERE FEEDID = :feedId
+             AND USERID = :userId`,
+            { feedId, userId },
+            { autoCommit: true }
+        );
+
+        res.json({
+            success: true,
+            bookmarked: false,
+            message: "북마크가 해제되었습니다."
+        });
+
+    } catch (error) {
+
+        console.error("북마크 삭제 오류:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "북마크 해제에 실패했습니다."
+        });
+    }
+});
 
 // comment start
 router.get("/comment", async (req, res) => {
@@ -151,7 +390,12 @@ router.get("/comment", async (req, res) => {
             success: false
         });
     }
-})
+});
+
+
+
+
+
 
 router.post("/comment", async (req, res) => {
     const { feedId, userId, content } = req.body;
@@ -250,21 +494,50 @@ router.post("/like", async (req, res) => {
 });
 
 router.post("/register", upload.array("file"), async (req, res) => {
-    const { category, title, content, userId, lat, lng, addr, roadAddr } = req.body;
+    const { title, content, userId, lat, lng, addr, roadAddr } = req.body;
+    const rating = Number(req.body.rating);
+    const category = Number(req.body.category);
+
     const files = req.files || [];
     //console.log('test..');
     //console.log(category, title, content, userId, lat, lng);
+
+
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+
+        // 이미 업로드된 이미지 삭제
+        for (let file of files) {
+            await fsPromise.unlink(file.path).catch(console.error);
+        }
+
+        return res.status(400).json({
+            success: false,
+            message: "올바른 별점을 선택해주세요."
+        });
+    }
+
+    if (!Number.isInteger(category) || category <= 0) {
+
+        for (let file of files) {
+            await fsPromise.unlink(file.path).catch(console.error);
+        }
+
+        return res.status(400).json({
+            success: false,
+            message: "올바른 카테고리를 선택해주세요."
+        });
+    }
 
     try {
 
 
         // // 1. 피드 등록
         const result = await connection.execute(
-            `INSERT INTO TBL_FEED(ID, USERID, TITLE, CONTENT, LAT, LNG, ROAD_ADDR, ADDR)
-             VALUES(FEED_SEQ.NEXTVAL, :userId, :title, :content, :lat, :lng, :roadAddr, :addr)
+            `INSERT INTO TBL_FEED(ID, USERID, TITLE, CONTENT, LAT, LNG, ROAD_ADDR, ADDR, RATING, CATE_ID)
+             VALUES(FEED_SEQ.NEXTVAL, :userId, :title, :content, :lat, :lng, :roadAddr, :addr, :rating, :category)
              RETURNING ID INTO :feedId`,
             {
-                userId, title, content, lat, lng, roadAddr, addr,
+                userId, title, content, lat, lng, roadAddr, addr, rating, category,
                 feedId: {
                     dir: oracledb.BIND_OUT,
                     type: oracledb.NUMBER
@@ -319,13 +592,13 @@ router.post("/register", upload.array("file"), async (req, res) => {
 });
 
 router.get("/nearby", async (req, res) => {
-    try{
+    try {
         const lat = Number(req.query.lat);
         const lng = Number(req.query.lng);
-        const radius = Number(req.query.radius?? 1);
+        const radius = Number(req.query.radius ?? 1);
 
 
-        if( !req.query.lat?.trim() || 
+        if (!req.query.lat?.trim() ||
             !req.query.lng?.trim() ||
             !Number.isFinite(lat) ||
             !Number.isFinite(lng) ||
@@ -333,9 +606,9 @@ router.get("/nearby", async (req, res) => {
             lat < -90 || lat > 90 ||
             lng < -180 || lng > 180 ||
             radius <= 0 || radius > 20
-        ){
+        ) {
             return res.status(400).json({
-                success : false,
+                success: false,
                 message: "잘못된 위치 정보입니다."
             });
         }
@@ -373,20 +646,20 @@ router.get("/nearby", async (req, res) => {
             lat: lat,
             lng: lng,
             radius: radius
-        },{
-            outFormat:oracledb.OUT_FORMAT_OBJECT
+        }, {
+            outFormat: oracledb.OUT_FORMAT_OBJECT
         });
 
         res.json({
-            success : true,
+            success: true,
             feedList: result.rows,
             count: result.rows.length
         });
 
-    }catch(err){
+    } catch (err) {
         console.error("주변 맛집 조회 오류: " + err);
         res.status(500).json({
-            success : false,
+            success: false,
             message: "주변 맛집 조회 로드 실패"
         });
     }
@@ -516,12 +789,47 @@ router.get("/load-fav-count-feed/:feedId", async (req, res) => {
 // comment end
 
 
+
+router.get("/bookmark", jwtAuthenticationFilter, async (req, res) => {
+
+    const userId = req.user.userId;
+
+    try {
+
+        const result = await connection.execute(
+            `SELECT FEEDID
+             FROM TBL_FEED_BOOKMARK
+             WHERE USERID = :userId
+             ORDER BY CDATETIME DESC`,
+            { userId },
+            { outFormat: oracledb.OUT_FORMAT_OBJECT }
+        );
+
+        res.json({
+            success: true,
+            bookmarkList: result.rows
+        });
+
+    } catch (error) {
+
+        console.error("북마크 조회 오류:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "북마크 조회에 실패했습니다."
+        });
+    }
+});
+
+
 router.get("/:userId", async (req, res) => {
     const { userId } = req.params;
     const query = `
-        SELECT * 
+        SELECT F.*, I.*, C.CATE_LABEL
         FROM TBL_FEED F
         INNER JOIN TBL_FEED_IMG I ON F.ID = I.FEEDID
+        LEFT JOIN TBL_CATEGORY C ON F.CATE_ID = C.CATE_ID
+        ORDER BY F.ID DESC
     `;
     // WHERE USERID = '${userId}'
     try {

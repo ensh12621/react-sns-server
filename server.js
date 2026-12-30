@@ -5,6 +5,7 @@ const db = require("./db");
 // const empRouter = require("./routes/emp");
 const userRouter = require("./routes/user");
 const feedRouter = require("./routes/feed");
+const followRouter = require("./routes/follow");
 
 const app = express();
 app.use(cors());
@@ -26,11 +27,13 @@ async function startServer(){
     // empRouter.setConnection(connection);
     userRouter.setConnection(connection);
     feedRouter.setConnection(connection);
-    
+    followRouter.setConnection(connection);
+
     // 라우팅
     // app.use("/emp", empRouter);
     app.use("/user", userRouter);
     app.use("/feed", feedRouter);
+    app.use("/follow", followRouter);
 
     app.listen(3000, () => {
         console.log('Server is running on port 3000');

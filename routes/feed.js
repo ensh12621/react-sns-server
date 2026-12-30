@@ -41,7 +41,7 @@ const upload = multer({
 // 피드 등록 및 파일 업로드
 router.post("/", upload.array("file"), async (req, res) => {
     const { userId, title, content } = req.body;
-    const files = req.files || [];  
+    const files = req.files || [];
 
     try {
         // 1. 피드 등록
@@ -102,7 +102,7 @@ router.post("/", upload.array("file"), async (req, res) => {
             success: false
         });
 
-    } 
+    }
 });
 
 
@@ -131,24 +131,24 @@ router.get("/comment", async (req, res) => {
         const columnNames = result.metaData.map(column => column.name);
         // 쿼리 결과를 JSON 형태로 변환
         const rows = result.rows.map(row => {
-        // 각 행의 데이터를 컬럼명에 맞게 매핑하여 JSON 객체로 변환
-        const obj = {};
-        columnNames.forEach((columnName, index) => {
-            obj[columnName] = row[index];
+            // 각 행의 데이터를 컬럼명에 맞게 매핑하여 JSON 객체로 변환
+            const obj = {};
+            columnNames.forEach((columnName, index) => {
+                obj[columnName] = row[index];
             });
             return obj;
-        });  
+        });
 
         res.json({
-            success : true,
-            commentList : rows
+            success: true,
+            commentList: rows
         })
 
     } catch (error) {
         console.error('에러 발생!', error);
         res.status(500).json({
-            message : "서버 에러 발생!",
-            success : false
+            message: "서버 에러 발생!",
+            success: false
         });
     }
 })
@@ -161,18 +161,18 @@ router.post("/comment", async (req, res) => {
         await connection.execute(
             `INSERT INTO TBL_FEED_COMMENT VALUES(FEED_COMMENT_SEQ.NEXTVAL, :feedId, :userId, :content, SYSDATE)`,
             [feedId, userId, content],
-            { autoCommit : true }
+            { autoCommit: true }
         );
-       
+
         res.json({
-            message : "등록되었습니다.",
-            success : true
+            message: "등록되었습니다.",
+            success: true
         });
     } catch (error) {
         console.error('에러 발생!', error);
         res.status(500).json({
-            message : "서버 에러 발생!",
-            success : false
+            message: "서버 에러 발생!",
+            success: false
         });
     }
 });
@@ -181,7 +181,7 @@ router.post("/comment/like", async (req, res) => {
     const { commentId, userId, kind } = req.body;
     try {
         let query = "";
-        if(kind == "I"){
+        if (kind == "I") {
             query = `
                 INSERT INTO TBL_COMMENT_LIKE VALUES(${commentId}, '${userId}', SYSDATE)
             `;
@@ -190,23 +190,23 @@ router.post("/comment/like", async (req, res) => {
                 DELETE FROM TBL_COMMENT_LIKE WHERE COMMENTID = ${commentId} AND USERID = '${userId}'
             `;
         }
-        
+
 
         await connection.execute(
             query,
             [],
-            { autoCommit : true }
+            { autoCommit: true }
         );
-       
+
         res.json({
-            message : "성공",
-            success : true
+            message: "성공",
+            success: true
         });
     } catch (error) {
         console.error('에러 발생!', error);
         res.status(500).json({
-            message : "서버 에러 발생!",
-            success : false
+            message: "서버 에러 발생!",
+            success: false
         });
     }
 });
@@ -216,7 +216,7 @@ router.post("/like", async (req, res) => {
     const { feedId, userId, kind } = req.body;
     try {
         let query = "";
-        if(kind == "I"){
+        if (kind == "I") {
             query = `
                 INSERT INTO TBL_FEED_LIKE(FEEDID, USERID, CDATETIME) VALUES(${feedId}, '${userId}', SYSDATE)
             `;
@@ -225,32 +225,172 @@ router.post("/like", async (req, res) => {
                 DELETE FROM TBL_FEED_LIKE WHERE FEEDID = ${feedId} AND USERID = '${userId}'
             `;
         }
-        
-        console.log(query);
+
+        //console.log(query);
 
         const result = await connection.execute(
             query,
             [],
-            { autoCommit : true }
+            { autoCommit: true }
         );
-       
-        console.log(result)
+
+        //console.log(result)
 
         res.json({
-            message : "성공",
-            success : true
+            message: "성공",
+            success: true
         });
     } catch (error) {
         console.error('에러 발생!', error);
         res.status(500).json({
-            message : "서버 에러 발생!",
-            success : false
+            message: "서버 에러 발생!",
+            success: false
         });
     }
 });
 
+router.post("/register", upload.array("file"), async (req, res) => {
+    const { category, title, content, userId, lat, lng, addr, roadAddr } = req.body;
+    const files = req.files || [];
+    //console.log('test..');
+    //console.log(category, title, content, userId, lat, lng);
+
+    try {
 
 
+        // // 1. 피드 등록
+        const result = await connection.execute(
+            `INSERT INTO TBL_FEED(ID, USERID, TITLE, CONTENT, LAT, LNG, ROAD_ADDR, ADDR)
+             VALUES(FEED_SEQ.NEXTVAL, :userId, :title, :content, :lat, :lng, :roadAddr, :addr)
+             RETURNING ID INTO :feedId`,
+            {
+                userId, title, content, lat, lng, roadAddr, addr,
+                feedId: {
+                    dir: oracledb.BIND_OUT,
+                    type: oracledb.NUMBER
+                }
+            },
+            { autoCommit: false }
+        );
+
+        // // 2. 방금 등록한 피드의 PK 가져오기
+        const feedId = result.outBinds.feedId[0];
+
+        // // 3. 업로드된 파일 정보를 하나씩 DB에 저장
+        for (let file of files) {
+            let filename = file.filename;
+            let destination = file.destination;
+
+            await connection.execute(
+                `INSERT INTO TBL_FEED_IMG
+                 VALUES(FEED_IMG_SEQ.NEXTVAL, :feedId, :filename, :destination)`,
+                [feedId, filename, "/" + destination + filename],
+                { autoCommit: false }
+            );
+        }
+
+        // // 4. 모든 INSERT가 성공하면 COMMIT
+        await connection.commit();
+
+        res.json({
+            message: "추가되었습니다.",
+            success: true,
+        });
+
+    } catch (error) {
+        console.error("error => ", error);
+
+        // 5. 오류가 발생하면 DB 작업을 모두 취소
+        if (connection) {
+            await connection.rollback().catch(console.error);
+        }
+
+        // 6. 이미 업로드된 실제 파일들도 삭제
+        for (let file of files) {
+            await fsPromise.unlink(file.path).catch(console.error);
+        }
+
+        res.status(500).json({
+            message: "에러가 발생했습니다.",
+            success: false
+        });
+
+    }
+});
+
+router.get("/nearby", async (req, res) => {
+    try{
+        const lat = Number(req.query.lat);
+        const lng = Number(req.query.lng);
+        const radius = Number(req.query.radius?? 1);
+
+
+        if( !req.query.lat?.trim() || 
+            !req.query.lng?.trim() ||
+            !Number.isFinite(lat) ||
+            !Number.isFinite(lng) ||
+            !Number.isFinite(radius) ||
+            lat < -90 || lat > 90 ||
+            lng < -180 || lng > 180 ||
+            radius <= 0 || radius > 20
+        ){
+            return res.status(400).json({
+                success : false,
+                message: "잘못된 위치 정보입니다."
+            });
+        }
+
+        const query = `
+            SELECT *
+            FROM (
+                SELECT F.*,
+                       6371 * 2 * ASIN(
+                           SQRT(
+                               LEAST(1,
+                                   POWER(
+                                       SIN((F.LAT - :lat) * ACOS(-1) / 360),
+                                       2
+                                   )
+                                   +
+                                   COS(:lat * ACOS(-1) / 180)
+                                   * COS(F.LAT * ACOS(-1) / 180)
+                                   * POWER(
+                                       SIN((F.LNG - :lng) * ACOS(-1) / 360),
+                                       2
+                                   )
+                               )
+                           )
+                       ) AS DISTANCE
+                FROM TBL_FEED F
+                WHERE F.LAT IS NOT NULL
+                  AND F.LNG IS NOT NULL
+            )
+            WHERE DISTANCE <= :radius
+            ORDER BY DISTANCE ASC
+        `;
+
+        const result = await connection.execute(query, {
+            lat: lat,
+            lng: lng,
+            radius: radius
+        },{
+            outFormat:oracledb.OUT_FORMAT_OBJECT
+        });
+
+        res.json({
+            success : true,
+            feedList: result.rows,
+            count: result.rows.length
+        });
+
+    }catch(err){
+        console.error("주변 맛집 조회 오류: " + err);
+        res.status(500).json({
+            success : false,
+            message: "주변 맛집 조회 로드 실패"
+        });
+    }
+});
 
 router.post("/retrieve-like", async (req, res) => {
     const { feedId, userId } = req.body;
@@ -265,26 +405,26 @@ router.post("/retrieve-like", async (req, res) => {
                 L.USERID = '${userId}' AND FEEDID = ${feedId}
         `;
 
-        console.log(query);
+        //console.log(query);
 
         const result = await connection.execute(
             query,
             [],
-            { autoCommit : true }
+            { autoCommit: true }
         );
 
         const columnNames = result.metaData.map(column => column.name);
         // 쿼리 결과를 JSON 형태로 변환
         const rows = result.rows.map(row => {
-        // 각 행의 데이터를 컬럼명에 맞게 매핑하여 JSON 객체로 변환
-        const obj = {};
-        columnNames.forEach((columnName, index) => {
-            obj[columnName] = row[index];
+            // 각 행의 데이터를 컬럼명에 맞게 매핑하여 JSON 객체로 변환
+            const obj = {};
+            columnNames.forEach((columnName, index) => {
+                obj[columnName] = row[index];
             });
             return obj;
-        });  
+        });
 
-        console.log(rows[0].CNT);
+        //console.log(rows[0].CNT);
 
         res.json({
             success: true,
@@ -294,16 +434,43 @@ router.post("/retrieve-like", async (req, res) => {
     } catch (error) {
         console.error('에러 발생!', error);
         res.status(500).json({
-            message : "서버 에러 발생!",
-            success : false
+            message: "서버 에러 발생!",
+            success: false
         });
     }
 });
 
 
+router.get("/category", async (req, res) => {
+    try {
+        const result = await connection.execute(`SELECT CATE_ID, CATE_LABEL FROM TBL_CATEGORY`);
+        const columnNames = result.metaData.map(column => column.name);
+        // 쿼리 결과를 JSON 형태로 변환
+        const rows = result.rows.map(row => {
+            // 각 행의 데이터를 컬럼명에 맞게 매핑하여 JSON 객체로 변환
+            const obj = {};
+            columnNames.forEach((columnName, index) => {
+                obj[columnName] = row[index];
+            });
+            return obj;
+        });
+
+        res.json({
+            success: true,
+            cateList: rows
+        });
+
+    } catch (err) {
+        console.error('에러 발생!', error);
+        res.status(500).json({
+            message: "서버 에러 발생!",
+            success: false
+        });
+    }
+});
 
 router.get("/load-fav-count-feed/:feedId", async (req, res) => {
-    const { feedId} = req.params;
+    const { feedId } = req.params;
     try {
         const query = `
             select
@@ -316,21 +483,21 @@ router.get("/load-fav-count-feed/:feedId", async (req, res) => {
 
         const result = await connection.execute(
             query,
-            {feedId: Number(feedId)},
+            { feedId: Number(feedId) },
         );
 
-        console.log(query);
+        //console.log(query);
 
         const columnNames = result.metaData.map(column => column.name);
         // 쿼리 결과를 JSON 형태로 변환
         const rows = result.rows.map(row => {
-        // 각 행의 데이터를 컬럼명에 맞게 매핑하여 JSON 객체로 변환
-        const obj = {};
-        columnNames.forEach((columnName, index) => {
-            obj[columnName] = row[index];
+            // 각 행의 데이터를 컬럼명에 맞게 매핑하여 JSON 객체로 변환
+            const obj = {};
+            columnNames.forEach((columnName, index) => {
+                obj[columnName] = row[index];
             });
             return obj;
-        });  
+        });
 
         res.json({
             success: true,
@@ -340,8 +507,8 @@ router.get("/load-fav-count-feed/:feedId", async (req, res) => {
     } catch (error) {
         console.error('에러 발생!', error);
         res.status(500).json({
-            message : "서버 에러 발생!",
-            success : false
+            message: "서버 에러 발생!",
+            success: false
         });
     }
 });
@@ -362,26 +529,26 @@ router.get("/:userId", async (req, res) => {
         const columnNames = result.metaData.map(column => column.name);
         // 쿼리 결과를 JSON 형태로 변환
         const rows = result.rows.map(row => {
-        // 각 행의 데이터를 컬럼명에 맞게 매핑하여 JSON 객체로 변환
-        const obj = {};
-        columnNames.forEach((columnName, index) => {
-            obj[columnName] = row[index];
+            // 각 행의 데이터를 컬럼명에 맞게 매핑하여 JSON 객체로 변환
+            const obj = {};
+            columnNames.forEach((columnName, index) => {
+                obj[columnName] = row[index];
             });
             return obj;
-        });  
-
-        res.json({
-            list : rows,
-            message : "조회 성공!",
-            success : true
         });
 
-        
+        res.json({
+            list: rows,
+            message: "조회 성공!",
+            success: true
+        });
+
+
     } catch (error) {
         console.error("에러 발생! ", error);
         res.status(500).json({
-            message : "서버 에러!",
-            success : false
+            message: "서버 에러!",
+            success: false
         });
     }
 })

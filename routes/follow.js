@@ -373,5 +373,158 @@ router.get("/count", jwtAuthenticationFilter, async (req, res) => {
 
 });
 
+// ========================================
+// 특정 사용자 팔로우 여부 조회
+// ========================================
+
+router.get("/status/:targetUserId", jwtAuthenticationFilter, async (req, res) => {
+
+    // 현재 로그인한 사용자 아이디
+    const userId = req.user.userId;
+
+    // 방문한 프로필의 사용자 아이디
+    const targetUserId = req.params.targetUserId;
+
+    try {
+
+        const result = await connection.execute(
+            `SELECT COUNT(*) AS CNT
+             FROM TBL_FOLLOW
+             WHERE FOLLOWER_ID = :userId
+             AND FOLLOWING_ID = :targetUserId`,
+
+            {
+                userId: userId,
+                targetUserId: targetUserId
+            },
+
+            {
+                outFormat: oracledb.OUT_FORMAT_OBJECT
+            }
+        );
+
+        const following = result.rows[0].CNT > 0;
+
+        res.json({
+            success: true,
+            following: following
+        });
+
+    } catch (error) {
+
+        console.error("팔로우 상태 조회 오류:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "팔로우 상태 조회에 실패했습니다."
+        });
+
+    }
+
+});
+
+
+// ========================================
+// 특정 사용자의 팔로워 목록 조회
+// ========================================
+
+router.get("/followers/:targetUserId", jwtAuthenticationFilter, async (req, res) => {
+
+    // 현재 방문한 사용자의 아이디
+    const targetUserId = req.params.targetUserId;
+
+    try {
+
+        const result = await connection.execute(
+            `SELECT
+                U.USERID,
+                U.NICKNAME,
+                U.PROFILE_IMG,
+                U.INTRO,
+                F.CDATETIME
+
+             FROM TBL_FOLLOW F
+
+             INNER JOIN TBL_USER U
+                ON F.FOLLOWER_ID = U.USERID
+
+             WHERE F.FOLLOWING_ID = :targetUserId
+
+             ORDER BY F.CDATETIME DESC`,
+
+            { targetUserId },
+
+            { outFormat: oracledb.OUT_FORMAT_OBJECT }
+        );
+
+        res.json({
+            success: true,
+            followerList: result.rows
+        });
+
+    } catch (error) {
+
+        console.error("팔로워 목록 조회 오류:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "팔로워 목록 조회에 실패했습니다."
+        });
+
+    }
+
+});
+
+
+// ========================================
+// 특정 사용자의 팔로잉 목록 조회
+// ========================================
+
+router.get("/following/:targetUserId", jwtAuthenticationFilter, async (req, res) => {
+
+    // 현재 방문한 사용자의 아이디
+    const targetUserId = req.params.targetUserId;
+
+    try {
+
+        const result = await connection.execute(
+            `SELECT
+                U.USERID,
+                U.NICKNAME,
+                U.PROFILE_IMG,
+                U.INTRO,
+                F.CDATETIME
+
+             FROM TBL_FOLLOW F
+
+             INNER JOIN TBL_USER U
+                ON F.FOLLOWING_ID = U.USERID
+
+             WHERE F.FOLLOWER_ID = :targetUserId
+
+             ORDER BY F.CDATETIME DESC`,
+
+            { targetUserId },
+
+            { outFormat: oracledb.OUT_FORMAT_OBJECT }
+        );
+
+        res.json({
+            success: true,
+            followingList: result.rows
+        });
+
+    } catch (error) {
+
+        console.error("팔로잉 목록 조회 오류:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "팔로잉 목록 조회에 실패했습니다."
+        });
+
+    }
+
+});
 
 module.exports = router;

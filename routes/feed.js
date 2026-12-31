@@ -346,50 +346,72 @@ router.delete("/bookmark/:feedId", jwtAuthenticationFilter, async (req, res) => 
     }
 });
 
-// comment start
+
+// 댓글 목록 조회
 router.get("/comment", async (req, res) => {
+
     const { feedId, userId } = req.query;
+
     try {
-        let query = `
-            SELECT 
-                C.*, 
-                DECODE(L.COMMENTID, NULL, 0, 1) SELECTED,
-                DECODE(LIKECNT, NULL, 0, LIKECNT) LIKECNT
+
+        const query = `
+            SELECT
+                C.*,
+                U.PROFILE_IMG,
+                U.NICKNAME,
+                DECODE(L.COMMENTID, NULL, 0, 1) AS SELECTED,
+                NVL(T.LIKECNT, 0) AS LIKECNT
+
             FROM TBL_FEED_COMMENT C
-            LEFT JOIN TBL_COMMENT_LIKE L ON C.COMMENTID = L.COMMENTID AND L.USERID = '${userId}'
+
+            LEFT JOIN TBL_USER U
+                ON C.USERID = U.USERID
+
+            LEFT JOIN TBL_COMMENT_LIKE L
+                ON C.COMMENTID = L.COMMENTID
+                AND L.USERID = :userId
+
             LEFT JOIN (
-                SELECT COMMENTID, COUNT(*) AS LIKECNT
-                FROM TBL_COMMENT_LIKE 
-                GROUP BY
-                    COMMENTID
-            ) T ON C.COMMENTID = T.COMMENTID
-            WHERE FEEDID = ${feedId}
+                SELECT
+                    COMMENTID,
+                    COUNT(*) AS LIKECNT
+                FROM TBL_COMMENT_LIKE
+                GROUP BY COMMENTID
+            ) T
+                ON C.COMMENTID = T.COMMENTID
+
+            WHERE C.FEEDID = :feedId
+
             ORDER BY C.COMMENTID ASC
         `;
-        let result = await connection.execute(query);
-        const columnNames = result.metaData.map(column => column.name);
-        // 쿼리 결과를 JSON 형태로 변환
-        const rows = result.rows.map(row => {
-            // 각 행의 데이터를 컬럼명에 맞게 매핑하여 JSON 객체로 변환
-            const obj = {};
-            columnNames.forEach((columnName, index) => {
-                obj[columnName] = row[index];
-            });
-            return obj;
-        });
+
+        const result = await connection.execute(
+            query,
+            {
+                userId: userId,
+                feedId: Number(feedId)
+            },
+            {
+                outFormat: oracledb.OUT_FORMAT_OBJECT
+            }
+        );
 
         res.json({
             success: true,
-            commentList: rows
-        })
+            commentList: result.rows
+        });
 
     } catch (error) {
-        console.error('에러 발생!', error);
+
+        console.error("댓글 목록 조회 오류:", error);
+
         res.status(500).json({
             message: "서버 에러 발생!",
             success: false
         });
+
     }
+
 });
 
 
@@ -591,64 +613,113 @@ router.post("/register", upload.array("file"), async (req, res) => {
     }
 });
 
+
+// 주변 맛집 게시물 조회
 router.get("/nearby", async (req, res) => {
+
     try {
+
         const lat = Number(req.query.lat);
         const lng = Number(req.query.lng);
         const radius = Number(req.query.radius ?? 1);
 
-
-        if (!req.query.lat?.trim() ||
+        // 위치 정보 유효성 검사
+        if (
+            !req.query.lat?.trim() ||
             !req.query.lng?.trim() ||
             !Number.isFinite(lat) ||
             !Number.isFinite(lng) ||
             !Number.isFinite(radius) ||
-            lat < -90 || lat > 90 ||
-            lng < -180 || lng > 180 ||
-            radius <= 0 || radius > 20
+            lat < -90 ||
+            lat > 90 ||
+            lng < -180 ||
+            lng > 180 ||
+            radius <= 0 ||
+            radius > 20
         ) {
+
             return res.status(400).json({
                 success: false,
                 message: "잘못된 위치 정보입니다."
             });
+
         }
 
         const query = `
             SELECT *
             FROM (
-                SELECT F.*,
-                       6371 * 2 * ASIN(
-                           SQRT(
-                               LEAST(1,
-                                   POWER(
-                                       SIN((F.LAT - :lat) * ACOS(-1) / 360),
-                                       2
-                                   )
-                                   +
-                                   COS(:lat * ACOS(-1) / 180)
-                                   * COS(F.LAT * ACOS(-1) / 180)
-                                   * POWER(
-                                       SIN((F.LNG - :lng) * ACOS(-1) / 360),
-                                       2
-                                   )
-                               )
-                           )
-                       ) AS DISTANCE
+                SELECT
+                    F.*,
+
+                    C.CATE_LABEL,
+
+                    U.PROFILE_IMG,
+
+                    U.NICKNAME,
+
+                    (
+                        SELECT MIN(I.IMGPATH)
+                        KEEP (
+                            DENSE_RANK FIRST
+                            ORDER BY I.IMGNO
+                        )
+                        FROM TBL_FEED_IMG I
+                        WHERE I.FEEDID = F.ID
+                    ) AS FEED_IMG,
+
+                    6371 * 2 * ASIN(
+                        SQRT(
+                            LEAST(
+                                1,
+                                POWER(
+                                    SIN(
+                                        (F.LAT - :lat)
+                                        * ACOS(-1) / 360
+                                    ),
+                                    2
+                                )
+                                +
+                                COS(:lat * ACOS(-1) / 180)
+                                * COS(F.LAT * ACOS(-1) / 180)
+                                * POWER(
+                                    SIN(
+                                        (F.LNG - :lng)
+                                        * ACOS(-1) / 360
+                                    ),
+                                    2
+                                )
+                            )
+                        )
+                    ) AS DISTANCE
+
                 FROM TBL_FEED F
+
+                LEFT JOIN TBL_CATEGORY C
+                    ON F.CATE_ID = C.CATE_ID
+
+                LEFT JOIN TBL_USER U
+                    ON F.USERID = U.USERID
+
                 WHERE F.LAT IS NOT NULL
                   AND F.LNG IS NOT NULL
             )
+
             WHERE DISTANCE <= :radius
+
             ORDER BY DISTANCE ASC
         `;
 
-        const result = await connection.execute(query, {
-            lat: lat,
-            lng: lng,
-            radius: radius
-        }, {
-            outFormat: oracledb.OUT_FORMAT_OBJECT
-        });
+        const result = await connection.execute(
+            query,
+            {
+                lat: lat,
+                lng: lng,
+                radius: radius
+            },
+            {
+                outFormat: oracledb.OUT_FORMAT_OBJECT
+            }
+        );
 
         res.json({
             success: true,
@@ -657,12 +728,16 @@ router.get("/nearby", async (req, res) => {
         });
 
     } catch (err) {
-        console.error("주변 맛집 조회 오류: " + err);
+
+        console.error("주변 맛집 조회 오류:", err);
+
         res.status(500).json({
             success: false,
             message: "주변 맛집 조회 로드 실패"
         });
+
     }
+
 });
 
 router.post("/retrieve-like", async (req, res) => {
@@ -825,10 +900,11 @@ router.get("/bookmark", jwtAuthenticationFilter, async (req, res) => {
 router.get("/:userId", async (req, res) => {
     const { userId } = req.params;
     const query = `
-        SELECT F.*, I.*, C.CATE_LABEL
+        SELECT F.*, I.*, C.CATE_LABEL, U.PROFILE_IMG
         FROM TBL_FEED F
         INNER JOIN TBL_FEED_IMG I ON F.ID = I.FEEDID
         LEFT JOIN TBL_CATEGORY C ON F.CATE_ID = C.CATE_ID
+        LEFT JOIN TBL_USER U ON F.USERID = U.USERID
         ORDER BY F.ID DESC
     `;
     // WHERE USERID = '${userId}'
@@ -860,5 +936,68 @@ router.get("/:userId", async (req, res) => {
         });
     }
 })
+
+
+// ========================================
+// 특정 사용자의 피드 목록 조회
+// ========================================
+
+// ========================================
+// 특정 사용자의 피드 목록 조회
+// ========================================
+
+router.get("/user/:userId", jwtAuthenticationFilter, async (req, res) => {
+
+    const userId = req.params.userId;
+
+    try {
+
+        const result = await connection.execute(
+            `SELECT
+                F.*,
+                C.CATE_LABEL,
+                U.PROFILE_IMG,
+                (
+                    SELECT MIN(I.IMGPATH)
+                        KEEP (DENSE_RANK FIRST ORDER BY I.IMGNO)
+                    FROM TBL_FEED_IMG I
+                    WHERE I.FEEDID = F.ID
+                ) AS FEED_IMG
+
+             FROM TBL_FEED F
+
+             LEFT JOIN TBL_CATEGORY C
+                ON F.CATE_ID = C.CATE_ID
+
+             LEFT JOIN TBL_USER U
+                ON F.USERID = U.USERID
+
+             WHERE F.USERID = :userId
+
+             ORDER BY F.ID DESC`,
+
+            { userId },
+
+            { outFormat: oracledb.OUT_FORMAT_OBJECT }
+        );
+
+        res.json({
+            success: true,
+            feedList: result.rows
+        });
+
+    } catch (error) {
+
+        console.error("사용자 피드 조회 오류:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "피드 조회에 실패했습니다."
+        });
+
+    }
+
+});
+
 
 module.exports = router;
